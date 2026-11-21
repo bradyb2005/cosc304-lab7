@@ -1,10 +1,24 @@
 <%@ page import="java.sql.*,java.net.URLEncoder" %>
 <%@ page import="java.text.NumberFormat" %>
 <%@ page contentType="text/html; charset=UTF-8" pageEncoding="UTF-8" %>
+<%@ include file="jdbc.jsp" %>
+<%!
+private String escapeHtml(Object value)
+{
+    if (value == null)
+        return "";
+    return value.toString()
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&#39;");
+}
+%>
 <!DOCTYPE html>
 <html>
 <head>
-<title>YOUR NAME Grocery</title>
+<title>Brady and Harrison's Grocery</title>
 </head>
 <body>
 
@@ -17,24 +31,49 @@
 
 <% // Get product name to search for
 String name = request.getParameter("productName");
-		
-// Variable name now contains the search string the user entered
-// Use it to build a query and print out the resultset.  Make sure to use PreparedStatement!
+if (name == null)
+    name = "";
 
-// Make the connection
+NumberFormat currFormat = NumberFormat.getCurrencyInstance();
+String sql = name.trim().isEmpty()
+    ? "SELECT productId, productName, productPrice FROM product ORDER BY productName"
+    : "SELECT productId, productName, productPrice FROM product WHERE productName LIKE ? ORDER BY productName";
 
-// Print out the ResultSet
+try (Connection con = getConnection();
+     PreparedStatement pstmt = con.prepareStatement(sql))
+{
+    if (!name.trim().isEmpty())
+        pstmt.setString(1, "%" + name.trim() + "%");
 
-// Use URLEncoder.encode(value, "UTF-8") for product names
-// and other text values included in the addcart.jsp URL.
+    try (ResultSet rs = pstmt.executeQuery())
+    {
+        out.println("<table border=\"1\">");
+        out.println("<tr><th>Product</th><th>Price</th><th></th></tr>");
 
-// For each product create a link of the form
-// addcart.jsp?id=productId&name=productName&price=productPrice
-// Close connection
+        while (rs.next())
+        {
+            int productId = rs.getInt("productId");
+            String productName = rs.getString("productName");
+            java.math.BigDecimal productPrice = rs.getBigDecimal("productPrice");
 
-// Useful code for formatting currency values:
-// NumberFormat currFormat = NumberFormat.getCurrencyInstance();
-// out.println(currFormat.format(5.0));  // Prints $5.00
+            String cartUrl = "addcart.jsp?id=" + productId
+                + "&name=" + URLEncoder.encode(productName, "UTF-8")
+                + "&price=" + URLEncoder.encode(productPrice.toPlainString(), "UTF-8");
+
+            out.println("<tr>");
+            out.println("<td>" + escapeHtml(productName) + "</td>");
+            out.println("<td>" + currFormat.format(productPrice) + "</td>");
+            out.println("<td><a href=\"" + escapeHtml(cartUrl) + "\">Add to Cart</a></td>");
+            out.println("</tr>");
+        }
+        out.println("</table>");
+    }
+}
+catch (SQLException ex)
+{
+    out.println("<p>Unable to retrieve products.</p>");
+    log("Unable to retrieve products", ex);
+}
 %>
 
 </body>

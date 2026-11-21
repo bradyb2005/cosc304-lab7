@@ -5,62 +5,204 @@
 <%@ page import="java.util.ArrayList" %>
 <%@ page import="java.util.Map" %>
 <%@ page contentType="text/html; charset=UTF-8" pageEncoding="UTF-8" %>
+<%@ include file="jdbc.jsp" %>
+<%!
+private String escapeHtml(Object value)
+{
+    if (value == null)
+        return "";
+    return value.toString()
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&#39;");
+}
+%>
 <!DOCTYPE html>
 <html>
 <head>
-<title>YOUR NAME Grocery Order Processing</title>
+<title>Brady and Harrison's Grocery Order Processing</title>
 </head>
 <body>
 
-<% 
-// Get customer id
+<%
 String custId = request.getParameter("customerId");
 @SuppressWarnings({"unchecked"})
 HashMap<String, ArrayList<Object>> productList = (HashMap<String, ArrayList<Object>>) session.getAttribute("productList");
 
-// Determine if valid customer id was entered
-// Determine if there are products in the shopping cart
-// If either are not true, display an error message
+if (productList == null || productList.isEmpty())
+{
+    out.println("<h1>Your shopping cart is empty!</h1>");
+}
+else
+{
+    int customerId;
+    try
+    {
+        customerId = Integer.parseInt(custId == null ? "" : custId.trim());
+    }
+    catch (NumberFormatException ex)
+    {
+        out.println("<h1>Invalid customer ID.</h1>");
+        return;
+    }
 
-// Make connection
+    NumberFormat currFormat = NumberFormat.getCurrencyInstance();
+    Connection con = null;
+    boolean completed = false;
 
-// Save order information to database
+    try
+    {
+        con = getConnection();
+        con.setAutoCommit(false);
 
-// Execute the INSERT before retrieving its generated order ID.
+        try (PreparedStatement customerStmt =
+                 con.prepareStatement("SELECT customerId FROM customer WHERE customerId = ?"))
+        {
+            customerStmt.setInt(1, customerId);
+            try (ResultSet customerResult = customerStmt.executeQuery())
+            {
+                if (!customerResult.next())
+                {
+                    out.println("<h1>Invalid customer ID.</h1>");
+                    con.rollback();
+                    return;
+                }
+            }
+        }
 
-/*
-// Use retrieval of auto-generated keys.
-PreparedStatement pstmt = con.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
+        int orderId;
+        try (PreparedStatement orderStmt = con.prepareStatement(
+                 "INSERT INTO ordersummary (orderDate, totalAmount, customerId) "
+               + "VALUES (GETDATE(), 0, ?)",
+                 Statement.RETURN_GENERATED_KEYS))
+        {
+            orderStmt.setInt(1, customerId);
+            orderStmt.executeUpdate();
 
-// Set parameters before executing the INSERT.
-pstmt.executeUpdate();
+            try (ResultSet keys = orderStmt.getGeneratedKeys())
+            {
+                if (!keys.next())
+                    throw new SQLException("Unable to obtain generated order ID.");
+                orderId = keys.getInt(1);
+            }
+        }
 
-ResultSet keys = pstmt.getGeneratedKeys();
-keys.next();
-int orderId = keys.getInt(1);
-*/
+        java.math.BigDecimal total = java.math.BigDecimal.ZERO;
+        try (PreparedStatement itemStmt = con.prepareStatement(
+                 "INSERT INTO orderproduct (orderId, productId, quantity, price) "
+               + "VALUES (?, ?, ?, ?)"))
+        {
+            Iterator<Map.Entry<String, ArrayList<Object>>> iterator =
+                productList.entrySet().iterator();
 
+            while (iterator.hasNext())
+            {
+                ArrayList<Object> product = iterator.next().getValue();
+                int productId = Integer.parseInt(product.get(0).toString());
+                String name = product.get(1).toString();
+                java.math.BigDecimal price =
+                    new java.math.BigDecimal(product.get(2).toString()).setScale(2,
+                        java.math.RoundingMode.HALF_UP);
+                int quantity = ((Integer) product.get(3)).intValue();
 
-// Here is the code to traverse through a HashMap
-// Each entry in the HashMap is an ArrayList with item 0-id, 1-name, 2-price, 3-quantity
+                if (quantity <= 0)
+                    throw new SQLException("Invalid quantity for product " + name);
 
-/*
-	Iterator<Map.Entry<String, ArrayList<Object>>> iterator = productList.entrySet().iterator();
-	while (iterator.hasNext())
-	{ 
-		Map.Entry<String, ArrayList<Object>> entry = iterator.next();
-		ArrayList<Object> product = (ArrayList<Object>) entry.getValue();
-		String productId = (String) product.get(0);
-        String price = (String) product.get(2);
-		double pr = Double.parseDouble(price);
-		int qty = ( (Integer)product.get(3)).intValue();
-            ...
-	}
-*/
+                itemStmt.setInt(1, orderId);
+                itemStmt.setInt(2, productId);
+                itemStmt.setInt(3, quantity);
+                itemStmt.setBigDecimal(4, price);
+                itemStmt.executeUpdate();
 
-// Print out order summary
+                total = total.add(price.multiply(new java.math.BigDecimal(quantity)));
+            }
+        }
 
-// Clear the shopping cart only after all order operations succeed.
+        try (PreparedStatement totalStmt = con.prepareStatement(
+                 "UPDATE ordersummary SET totalAmount = ? WHERE orderId = ?"))
+        {
+            totalStmt.setBigDecimal(1, total);
+            totalStmt.setInt(2, orderId);
+            totalStmt.executeUpdate();
+        }
+
+        con.commit();
+        completed = true;
+
+        out.println("<h1>Order #" + orderId + " completed.</h1>");
+        out.println("<table border=\"1\">");
+        out.println("<tr><th>Product</th><th>Quantity</th><th>Price</th><th>Subtotal</th></tr>");
+
+        for (ArrayList<Object> product : productList.values())
+        {
+            String name = product.get(1).toString();
+            java.math.BigDecimal price =
+                new java.math.BigDecimal(product.get(2).toString());
+            int quantity = ((Integer) product.get(3)).intValue();
+            java.math.BigDecimal subtotal =
+                price.multiply(new java.math.BigDecimal(quantity));
+
+            out.println("<tr>");
+            out.println("<td>" + escapeHtml(name) + "</td>");
+            out.println("<td>" + quantity + "</td>");
+            out.println("<td>" + currFormat.format(price) + "</td>");
+            out.println("<td>" + currFormat.format(subtotal) + "</td>");
+            out.println("</tr>");
+        }
+        out.println("<tr><td colspan=\"3\"><strong>Order Total</strong></td>");
+        out.println("<td>" + currFormat.format(total) + "</td></tr>");
+        out.println("</table>");
+
+        session.removeAttribute("productList");
+    }
+    catch (SQLException ex)
+    {
+        if (con != null)
+        {
+            try
+            {
+                con.rollback();
+            }
+            catch (SQLException rollbackEx)
+            {
+                log("Unable to roll back order", rollbackEx);
+            }
+        }
+        out.println("<h1>Unable to place order.</h1>");
+        log("Unable to place order", ex);
+    }
+    catch (NumberFormatException ex)
+    {
+        if (con != null)
+        {
+            try
+            {
+                con.rollback();
+            }
+            catch (SQLException rollbackEx)
+            {
+                log("Unable to roll back order", rollbackEx);
+            }
+        }
+        out.println("<h1>Invalid cart data.</h1>");
+    }
+    finally
+    {
+        if (con != null)
+        {
+            try
+            {
+                con.close();
+            }
+            catch (SQLException ex)
+            {
+                log("Unable to close order connection", ex);
+            }
+        }
+    }
+}
 %>
 </BODY>
 </HTML>
