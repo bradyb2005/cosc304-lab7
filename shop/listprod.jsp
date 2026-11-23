@@ -59,9 +59,11 @@ try (Connection con = getConnection();
             String cartUrl = "addcart.jsp?id=" + productId
                 + "&name=" + URLEncoder.encode(productName, "UTF-8")
                 + "&price=" + URLEncoder.encode(productPrice.toPlainString(), "UTF-8");
+            String productUrl = "product.jsp?id=" + productId;
 
             out.println("<tr>");
-            out.println("<td>" + escapeHtml(productName) + "</td>");
+            out.println("<td><a href=\"" + escapeHtml(productUrl) + "\">"
+                + escapeHtml(productName) + "</a></td>");
             out.println("<td>" + currFormat.format(productPrice) + "</td>");
             out.println("<td><a href=\"" + escapeHtml(cartUrl) + "\">Add to Cart</a></td>");
             out.println("</tr>");
